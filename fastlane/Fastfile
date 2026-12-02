@@ -202,7 +202,8 @@ lane :update_appstore_strings do |options|
     whats_new: File.join(PROJECT_FOLDER, 'Simplenote', 'Resources', 'release_notes.txt'),
     app_store_subtitle: {
       path: File.join(source_metadata_folder, 'subtitle.txt'),
-      comment: 'translators: Subtitle to be displayed below the application name in the Apple App Store. Limit to 30 characters including spaces and commas!'
+      comment: 'translators: Subtitle to be displayed below the application name in the Apple App Store. ' \
+               'Limit to 30 characters including spaces and commas!'
     },
     app_store_desc: {
       path: File.join(source_metadata_folder, 'description.txt'),
@@ -210,7 +211,8 @@ lane :update_appstore_strings do |options|
     },
     app_store_keywords: {
       path: File.join(source_metadata_folder, 'keywords.txt'),
-      comment: "translators: Keywords used in the App Store search engine to find the app.\nDelimit with a comma between each keyword. Limit to 100 characters including spaces and commas."
+      comment: "translators: Keywords used in the App Store search engine to find the app.\n" \
+               'Delimit with a comma between each keyword. Limit to 100 characters including spaces and commas.'
     }
   }
 
