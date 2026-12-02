@@ -356,7 +356,7 @@ lane :update_metadata_on_app_store_connect do |with_screenshots: false|
 
   upload_to_app_store(
     app_identifier: APP_STORE_BUNDLE_IDENTIFIER,
-    app_version: ios_get_app_version(public_version_xcconfig_file: VERSION_FILE_PATH),
+    app_version: release_version_current,
     skip_binary_upload: true,
     platform: 'osx',
     metadata_path: File.join(PROJECT_FOLDER, 'fastlane', 'metadata'),
@@ -401,9 +401,9 @@ lane :build_and_upload_app_store do |options|
     archive_zip_path = "#{archive_path}.zip"
     zip(path: archive_path, output_path: archive_zip_path)
 
-    create_release(
+    create_github_release(
       repository: GITHUB_REPO,
-      version: ios_get_app_version(public_version_xcconfig_file: VERSION_FILE_PATH),
+      version: release_version_current,
       release_notes_file_path: 'Simplenote/Resources/release_notes.txt',
       release_assets: [archive_zip_path],
       prerelease: options[:prerelease]
@@ -550,7 +550,7 @@ end
 
 # FIXME: Defined this way to ease transition to Versioning module while copying code ported from repos already using it
 def release_version_current
-  ios_get_app_version(public_version_xcconfig_file: VERSION_FILE_PATH)
+  Fastlane::Wpmreleasetoolkit::Versioning::IOSVersionFile.new(xcconfig_path: VERSION_FILE_PATH).read_release_version
 end
 
 # Ensure that none of the `.txt` files in `en-US` would accidentally override our originals in `default`
