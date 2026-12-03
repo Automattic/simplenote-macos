@@ -486,6 +486,11 @@ lane :download_strings_files_from_glotpress do
     locales: locale_codes,
     download_dir: File.join(PROJECT_FOLDER, 'Simplenote')
   )
+  git_commit(
+    path: File.join(PROJECT_FOLDER, 'Simplenote', '*.lproj', 'Localizable.strings'),
+    message: 'Update app translations – `Localizable.strings`',
+    allow_nothing_to_commit: true
+  )
 end
 
 lane :configure_code_signing do |readonly: true|
