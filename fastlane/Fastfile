@@ -247,26 +247,29 @@ end
 #####################################################################################
 # new_beta_release
 # -----------------------------------------------------------------------------------
-# This lane updates the release branch for a new beta release. It will update the
-# current release branch by default. If you want to update a different branch
-# (i.e. hotfix branch) pass the related version with the 'base_version' param
-# (example: base_version:10.6.1 will work on the 10.6.1 branch)
+# This lane updates the current release branch for a new beta release.
 # -----------------------------------------------------------------------------------
 # Usage:
-# bundle exec fastlane new_beta_release [skip_confirm:<skip confirm>] [base_version:<version>]
+# bundle exec fastlane new_beta_release [skip_confirm:<skip confirm>]
 #
 # Example:
 # bundle exec fastlane new_beta_release
 # bundle exec fastlane new_beta_release skip_confirm:true
-# bundle exec fastlane new_beta_release base_version:10.6.1
 #####################################################################################
 desc 'Updates a release branch for a new beta release'
-lane :new_beta_release do |options|
-  ios_betabuild_prechecks(options)
+lane :new_beta_release do |skip_confirm: false|
+  ensure_git_status_clean
+  ensure_git_branch_is_release_branch!
+
+  new_build_code = build_code_next
+  confirm_or_abort!("New beta: #{build_code_current} → #{new_build_code}", skip_confirm: skip_confirm)
+
   generate_strings_file_for_glotpress
   download_strings_files_from_glotpress
-  ios_bump_version_beta
-  ios_tag_build
+  bump_version(version_long: new_build_code)
+
+  push_to_git_remote(tags: false)
+  Fastlane::Helper::GitHelper.create_tag(new_build_code)
 end
 
 #####################################################################################
