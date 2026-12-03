@@ -320,10 +320,13 @@ end
 # bundle exec fastlane finalize_hotfix_release skip_confirm:true
 #####################################################################################
 desc 'Performs the final checks and triggers a release build for the hotfix in the current branch'
-lane :finalize_hotfix_release do |options|
-  ios_finalize_prechecks(options)
-  version = ios_get_app_version(public_version_xcconfig_file: VERSION_FILE_PATH)
-  trigger_release_build(branch_to_build: "release/#{version}")
+lane :finalize_hotfix_release do |skip_confirm: false|
+  ensure_git_status_clean
+  ensure_git_branch_is_release_branch!
+
+  confirm_or_abort!("Finalizing hotfix: #{release_version_current}", skip_confirm: skip_confirm)
+
+  trigger_release_build(branch_to_build: release_branch_name)
 end
 
 #####################################################################################
@@ -333,22 +336,26 @@ end
 # cleans all the temp ones
 # -----------------------------------------------------------------------------------
 # Usage:
-# bundle exec fastlane finalize_release [skip_confirm:<skip confirm>] [version:<version>]
+# bundle exec fastlane finalize_release [skip_confirm:<skip confirm>]
 #
 # Example:
 # bundle exec fastlane finalize_release
 # bundle exec fastlane finalize_release skip_confirm:true
 #####################################################################################
 desc 'Does the necessary build and metadata updates then triggers an App Store deployment'
-lane :finalize_release do |options|
-  UI.user_error!('To finalize a hotfix, please use the finalize_hotfix_release lane instead') if ios_current_branch_is_hotfix
+lane :finalize_release do |skip_confirm: false|
+  UI.user_error!('To finalize a hotfix, please use the finalize_hotfix_release lane instead') if release_is_hotfix?
 
-  ios_finalize_prechecks(options)
+  ensure_git_status_clean
+  ensure_git_branch_is_release_branch!
+
+  new_build_code = build_code_next
+  confirm_or_abort!("Finalizing release #{release_version_current}: #{build_code_current} → #{new_build_code}", skip_confirm: skip_confirm)
 
   download_strings_files_from_glotpress
-  ios_bump_version_beta
+  bump_version(version_long: new_build_code)
 
-  trigger_release_build(branch_to_build: "release/#{ios_get_app_version(public_version_xcconfig_file: VERSION_FILE_PATH)}")
+  trigger_release_build(branch_to_build: release_branch_name)
 end
 
 # This lane builds the app using a Developer ID certificate for distributing internally.
