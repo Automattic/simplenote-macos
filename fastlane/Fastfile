@@ -18,7 +18,12 @@ APP_NAME = APP_STORE_SCHEME
 APP_STORE_BUNDLE_IDENTIFIER = 'com.automattic.SimplenoteMac'
 APP_STORE_BUNDLE_IDENTIFIER_INTENTS = "#{APP_STORE_BUNDLE_IDENTIFIER}.IntentsExtension".freeze
 VERSION_FILE_PATH = File.join(PROJECT_FOLDER, 'config', 'Version.public.xcconfig')
+VERSION_CALCULATOR = Fastlane::Wpmreleasetoolkit::Versioning::SemanticVersionCalculator.new
+VERSION_FORMATTER = Fastlane::Wpmreleasetoolkit::Versioning::FourPartVersionFormatter.new
+BUILD_CODE_FORMATTER = Fastlane::Wpmreleasetoolkit::Versioning::FourPartBuildCodeFormatter.new
+PUBLIC_VERSION_FILE = Fastlane::Wpmreleasetoolkit::Versioning::IOSVersionFile.new(xcconfig_path: VERSION_FILE_PATH)
 DEFAULT_BRANCH = 'trunk'
+RELEASE_BRANCH_ROOT = 'release/'
 GITHUB_REPO = 'Automattic/simplenote-macos'
 APPLE_TEAM_ID = 'PZYM8XX95Q'
 
@@ -157,24 +162,39 @@ end
 # bundle exec fastlane code_freeze skip_confirm:true
 #####################################################################################
 desc 'Creates a new release branch from the current trunk'
-lane :code_freeze do |options|
-  ios_codefreeze_prechecks(options)
+lane :code_freeze do |skip_confirm: false|
+  ensure_git_status_clean
+  Fastlane::Helper::GitHelper.checkout_and_pull(DEFAULT_BRANCH)
 
-  ios_bump_version_release
-  new_version = ios_get_app_version(public_version_xcconfig_file: VERSION_FILE_PATH)
-  ios_update_release_notes(new_version: new_version)
+  new_version = release_version_next
+  release_branch = release_branch_name(release_version: new_version)
+  confirm_or_abort!(<<~MESSAGE, skip_confirm: skip_confirm)
+    Code freeze:
+    - New release branch from #{DEFAULT_BRANCH}: #{release_branch}
+    - Current version: #{release_version_current} (#{build_code_current})
+    - New version: #{new_version} (#{build_code_code_freeze(release_version: new_version)})
+  MESSAGE
+
+  ensure_branch_does_not_exist!(release_branch)
+  Fastlane::Helper::GitHelper.create_branch(release_branch, from: DEFAULT_BRANCH)
+  bump_version(version_short: new_version, version_long: build_code_code_freeze(release_version: new_version))
+
+  ios_update_release_notes(
+    next_version: release_version_next,
+    release_notes_file_path: File.join(PROJECT_FOLDER, 'RELEASE-NOTES.txt')
+  )
 
   UI.important('Pushing changes to remote and configuring the release on GitHub')
-  UI.user_error!("Terminating as requested. Don't forget to run the remainder of this automation manually.") unless options[:skip_confirm] || UI.confirm('Do you want to continue?')
+  UI.user_error!("Terminating as requested. Don't forget to run the remainder of this automation manually.") unless skip_confirm || UI.confirm('Do you want to continue?')
 
   push_to_git_remote(tags: false)
 
   copy_branch_protection(
     repository: GITHUB_REPO,
     from_branch: DEFAULT_BRANCH,
-    to_branch: "release/#{new_version}"
+    to_branch: release_branch
   )
-  setfrozentag(
+  set_milestone_frozen_marker(
     repository: GITHUB_REPO,
     milestone: new_version
   )
@@ -565,9 +585,62 @@ lane :download_localized_metadata_from_glotpress do
   )
 end
 
-# FIXME: Defined this way to ease transition to Versioning module while copying code ported from repos already using it
+# Returns the release version of the app in the format `1.2` or `1.2.3` if it is a hotfix
 def release_version_current
-  Fastlane::Wpmreleasetoolkit::Versioning::IOSVersionFile.new(xcconfig_path: VERSION_FILE_PATH).read_release_version
+  VERSION_FORMATTER.release_version(VERSION_FORMATTER.parse(PUBLIC_VERSION_FILE.read_release_version))
+end
+
+# Returns the next release version of the app in the format `1.2`
+def release_version_next
+  current_version = VERSION_FORMATTER.parse(PUBLIC_VERSION_FILE.read_release_version)
+  VERSION_FORMATTER.release_version(VERSION_CALCULATOR.next_release_version(version: current_version))
+end
+
+# Returns the current four-part `VERSION_LONG`, e.g. `1.2.0.3`
+def build_code_current
+  BUILD_CODE_FORMATTER.build_code(version: VERSION_FORMATTER.parse(PUBLIC_VERSION_FILE.read_build_code(attribute_name: 'VERSION_LONG')))
+end
+
+# Returns the four-part `VERSION_LONG` for the first build of a release version, e.g. `1.2.0.0` for `1.2`
+def build_code_code_freeze(release_version:)
+  BUILD_CODE_FORMATTER.build_code(version: VERSION_FORMATTER.parse(release_version))
+end
+
+# Returns `VERSION_LONG` with its last component incremented, e.g. `1.2.0.4` for `1.2.0.3`
+def build_code_next
+  current = VERSION_FORMATTER.parse(PUBLIC_VERSION_FILE.read_build_code(attribute_name: 'VERSION_LONG'))
+  BUILD_CODE_FORMATTER.build_code(version: VERSION_CALCULATOR.next_build_number(version: current))
+end
+
+# `BUILD_NUMBER` is the `CFBundleVersion`, which the App Store requires to grow with every upload, so every bump increments it.
+def bump_version(version_long:, version_short: nil)
+  build_number = PUBLIC_VERSION_FILE.read_build_code(attribute_name: 'BUILD_NUMBER').to_i + 1
+  PUBLIC_VERSION_FILE.write(version_short: version_short, version_long: version_long, build_number: build_number)
+  git_commit(path: [VERSION_FILE_PATH], message: 'Bump version number', allow_nothing_to_commit: false)
+  UI.success("Version is now #{release_version_current} (#{build_code_current}), build number #{build_number}.")
+end
+
+def release_is_hotfix?
+  VERSION_CALCULATOR.release_is_hotfix?(version: VERSION_FORMATTER.parse(PUBLIC_VERSION_FILE.read_release_version))
+end
+
+def release_branch_name(release_version: release_version_current)
+  "#{RELEASE_BRANCH_ROOT}#{release_version}"
+end
+
+def ensure_git_branch_is_release_branch!
+  ensure_git_branch(branch: "^#{RELEASE_BRANCH_ROOT}")
+end
+
+def ensure_branch_does_not_exist!(branch_name)
+  return unless Fastlane::Helper::GitHelper.branch_exists_on_remote?(branch_name: branch_name)
+
+  UI.user_error!("The branch `#{branch_name}` already exists on the remote. Delete it or merge its pull request, then run the release task again.")
+end
+
+def confirm_or_abort!(message, skip_confirm:)
+  UI.important(message)
+  UI.user_error!('Aborted by user request') unless skip_confirm || UI.confirm('Do you want to continue?')
 end
 
 # Ensure that none of the `.txt` files in `en-US` would accidentally override our originals in `default`
