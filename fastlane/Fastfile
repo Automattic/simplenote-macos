@@ -278,19 +278,34 @@ end
 # This lane creates the release branch for a new hotfix release.
 # -----------------------------------------------------------------------------------
 # Usage:
-# bundle exec fastlane new_hotfix_release [skip_confirm:<skip confirm>] [version:<version>]
+# bundle exec fastlane new_hotfix_release version:<version> [skip_confirm:<skip confirm>]
 #
 # Example:
 # bundle exec fastlane new_hotfix_release version:10.6.1
 # bundle exec fastlane new_hotfix_release skip_confirm:true version:10.6.1
 #####################################################################################
 desc 'Creates a new hotfix branch for the given version:x.y.z. The branch will be cut from the tag x.y of the previous release'
-lane :new_hotfix_release do |options|
-  prev_ver = ios_hotfix_prechecks(options)
-  ios_bump_version_hotfix(
-    previous_version: prev_ver,
-    version: options[:version]
-  )
+lane :new_hotfix_release do |version:, skip_confirm: false|
+  ensure_git_status_clean
+
+  parsed_version = VERSION_FORMATTER.parse(version)
+  UI.user_error!("Invalid hotfix version '#{version}'. It must include a non-zero patch number, e.g. 1.2.1.") unless parsed_version.patch.positive?
+
+  previous_version = VERSION_FORMATTER.release_version(VERSION_CALCULATOR.previous_patch_version(version: parsed_version))
+  hotfix_branch = release_branch_name(release_version: version)
+  confirm_or_abort!(<<~MESSAGE, skip_confirm: skip_confirm)
+    Hotfix release:
+    - New hotfix version: #{version}
+    - Branching from tag: #{previous_version}
+  MESSAGE
+
+  UI.user_error!("Version #{version} already exists! Abort!") if git_tag_exists(tag: version, remote: true)
+  UI.user_error!("Version #{previous_version} is not tagged! Can't branch. Abort!") unless git_tag_exists(tag: previous_version, remote: true)
+  ensure_branch_does_not_exist!(hotfix_branch)
+
+  sh('git', 'fetch', 'origin', 'tag', previous_version)
+  Fastlane::Helper::GitHelper.create_branch(hotfix_branch, from: previous_version)
+  bump_version(version_short: version, version_long: build_code_code_freeze(release_version: version))
 end
 
 #####################################################################################
