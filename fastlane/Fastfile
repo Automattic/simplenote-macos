@@ -14,11 +14,17 @@ PROJECT = 'Simplenote.xcodeproj'
 INTERNAL_SCHEME = 'Simplenote'
 APP_STORE_SCHEME = 'Simplenote'
 BUILD_FOLDER = File.join(PROJECT_FOLDER, 'build')
+DERIVED_DATA_PATH = File.join(PROJECT_FOLDER, 'DerivedData')
 APP_NAME = APP_STORE_SCHEME
 APP_STORE_BUNDLE_IDENTIFIER = 'com.automattic.SimplenoteMac'
 APP_STORE_BUNDLE_IDENTIFIER_INTENTS = "#{APP_STORE_BUNDLE_IDENTIFIER}.IntentsExtension".freeze
-VERSION_FILE_PATH = File.join(PROJECT_FOLDER, 'config', 'Version.Public.xcconfig')
+VERSION_FILE_PATH = File.join(PROJECT_FOLDER, 'config', 'Version.public.xcconfig')
+VERSION_CALCULATOR = Fastlane::Wpmreleasetoolkit::Versioning::SemanticVersionCalculator.new
+VERSION_FORMATTER = Fastlane::Wpmreleasetoolkit::Versioning::FourPartVersionFormatter.new
+BUILD_CODE_FORMATTER = Fastlane::Wpmreleasetoolkit::Versioning::FourPartBuildCodeFormatter.new
+PUBLIC_VERSION_FILE = Fastlane::Wpmreleasetoolkit::Versioning::IOSVersionFile.new(xcconfig_path: VERSION_FILE_PATH)
 DEFAULT_BRANCH = 'trunk'
+RELEASE_BRANCH_ROOT = 'release/'
 GITHUB_REPO = 'Automattic/simplenote-macos'
 APPLE_TEAM_ID = 'PZYM8XX95Q'
 
@@ -157,24 +163,39 @@ end
 # bundle exec fastlane code_freeze skip_confirm:true
 #####################################################################################
 desc 'Creates a new release branch from the current trunk'
-lane :code_freeze do |options|
-  ios_codefreeze_prechecks(options)
+lane :code_freeze do |skip_confirm: false|
+  ensure_git_status_clean
+  Fastlane::Helper::GitHelper.checkout_and_pull(DEFAULT_BRANCH)
 
-  ios_bump_version_release
-  new_version = ios_get_app_version(public_version_xcconfig_file: VERSION_FILE_PATH)
-  ios_update_release_notes(new_version: new_version)
+  new_version = release_version_next
+  release_branch = release_branch_name(release_version: new_version)
+  confirm_or_abort!(<<~MESSAGE, skip_confirm: skip_confirm)
+    Code freeze:
+    - New release branch from #{DEFAULT_BRANCH}: #{release_branch}
+    - Current version: #{release_version_current} (#{build_code_current})
+    - New version: #{new_version} (#{build_code_code_freeze(release_version: new_version)})
+  MESSAGE
+
+  ensure_branch_does_not_exist!(release_branch)
+  Fastlane::Helper::GitHelper.create_branch(release_branch, from: DEFAULT_BRANCH)
+  bump_version(version_short: new_version, version_long: build_code_code_freeze(release_version: new_version))
+
+  ios_update_release_notes(
+    next_version: release_version_next,
+    release_notes_file_path: File.join(PROJECT_FOLDER, 'RELEASE-NOTES.txt')
+  )
 
   UI.important('Pushing changes to remote and configuring the release on GitHub')
-  UI.user_error!("Terminating as requested. Don't forget to run the remainder of this automation manually.") unless options[:skip_confirm] || UI.confirm('Do you want to continue?')
+  UI.user_error!("Terminating as requested. Don't forget to run the remainder of this automation manually.") unless skip_confirm || UI.confirm('Do you want to continue?')
 
   push_to_git_remote(tags: false)
 
   copy_branch_protection(
     repository: GITHUB_REPO,
     from_branch: DEFAULT_BRANCH,
-    to_branch: "release/#{new_version}"
+    to_branch: release_branch
   )
-  setfrozentag(
+  set_milestone_frozen_marker(
     repository: GITHUB_REPO,
     milestone: new_version
   )
@@ -227,26 +248,29 @@ end
 #####################################################################################
 # new_beta_release
 # -----------------------------------------------------------------------------------
-# This lane updates the release branch for a new beta release. It will update the
-# current release branch by default. If you want to update a different branch
-# (i.e. hotfix branch) pass the related version with the 'base_version' param
-# (example: base_version:10.6.1 will work on the 10.6.1 branch)
+# This lane updates the current release branch for a new beta release.
 # -----------------------------------------------------------------------------------
 # Usage:
-# bundle exec fastlane new_beta_release [skip_confirm:<skip confirm>] [base_version:<version>]
+# bundle exec fastlane new_beta_release [skip_confirm:<skip confirm>]
 #
 # Example:
 # bundle exec fastlane new_beta_release
 # bundle exec fastlane new_beta_release skip_confirm:true
-# bundle exec fastlane new_beta_release base_version:10.6.1
 #####################################################################################
 desc 'Updates a release branch for a new beta release'
-lane :new_beta_release do |options|
-  ios_betabuild_prechecks(options)
+lane :new_beta_release do |skip_confirm: false|
+  ensure_git_status_clean
+  ensure_git_branch_is_release_branch!
+
+  new_build_code = build_code_next
+  confirm_or_abort!("New beta: #{build_code_current} → #{new_build_code}", skip_confirm: skip_confirm)
+
   generate_strings_file_for_glotpress
   download_strings_files_from_glotpress
-  ios_bump_version_beta
-  ios_tag_build
+  bump_version(version_long: new_build_code)
+
+  push_to_git_remote(tags: false)
+  Fastlane::Helper::GitHelper.create_tag(new_build_code)
 end
 
 #####################################################################################
@@ -255,19 +279,48 @@ end
 # This lane creates the release branch for a new hotfix release.
 # -----------------------------------------------------------------------------------
 # Usage:
-# bundle exec fastlane new_hotfix_release [skip_confirm:<skip confirm>] [version:<version>]
+# bundle exec fastlane new_hotfix_release version:<version> [skip_confirm:<skip confirm>]
 #
 # Example:
 # bundle exec fastlane new_hotfix_release version:10.6.1
 # bundle exec fastlane new_hotfix_release skip_confirm:true version:10.6.1
 #####################################################################################
 desc 'Creates a new hotfix branch for the given version:x.y.z. The branch will be cut from the tag x.y of the previous release'
-lane :new_hotfix_release do |options|
-  prev_ver = ios_hotfix_prechecks(options)
-  ios_bump_version_hotfix(
-    previous_version: prev_ver,
-    version: options[:version]
-  )
+lane :new_hotfix_release do |version:, skip_confirm: false|
+  ensure_git_status_clean
+
+  parsed_version = VERSION_FORMATTER.parse(version)
+  UI.user_error!("Invalid hotfix version '#{version}'. It must include a non-zero patch number, e.g. 1.2.1.") unless parsed_version.patch.positive?
+
+  previous_version = VERSION_FORMATTER.release_version(VERSION_CALCULATOR.previous_patch_version(version: parsed_version))
+  previous_release_branch = release_branch_name(release_version: previous_version)
+  base_ref = if git_tag_exists(tag: previous_version, remote: true)
+               previous_version
+             elsif Fastlane::Helper::GitHelper.branch_exists_on_remote?(branch_name: previous_release_branch)
+               UI.message("Tag '#{previous_version}' not found on the remote. Using release branch '#{previous_release_branch}' as the base for the hotfix instead.")
+               previous_release_branch
+             else
+               UI.user_error!("Neither tag '#{previous_version}' nor branch '#{previous_release_branch}' exists on the remote! A hotfix branch cannot be created.")
+             end
+
+  # Taken from the branch the lane runs on, not the base: the base predates builds already uploaded since, and BUILD_NUMBER must keep growing.
+  new_build_number = build_number_next
+  hotfix_branch = release_branch_name(release_version: version)
+  confirm_or_abort!(<<~MESSAGE, skip_confirm: skip_confirm)
+    Hotfix release:
+    - New hotfix version: #{version}
+    - New build number: #{new_build_number}
+    - Branching from: #{base_ref}
+  MESSAGE
+
+  UI.user_error!("Version #{version} already exists! Abort!") if git_tag_exists(tag: version, remote: true)
+  ensure_branch_does_not_exist!(hotfix_branch)
+
+  sh('git', 'fetch', 'origin', base_ref)
+  Fastlane::Helper::GitHelper.create_branch(hotfix_branch, from: base_ref)
+  bump_version(version_short: version, version_long: build_code_code_freeze(release_version: version), build_number: new_build_number)
+
+  push_to_git_remote(tags: false, set_upstream: true)
 end
 
 #####################################################################################
@@ -282,10 +335,13 @@ end
 # bundle exec fastlane finalize_hotfix_release skip_confirm:true
 #####################################################################################
 desc 'Performs the final checks and triggers a release build for the hotfix in the current branch'
-lane :finalize_hotfix_release do |options|
-  ios_finalize_prechecks(options)
-  version = ios_get_app_version(public_version_xcconfig_file: VERSION_FILE_PATH)
-  trigger_release_build(branch_to_build: "release/#{version}")
+lane :finalize_hotfix_release do |skip_confirm: false|
+  ensure_git_status_clean
+  ensure_git_branch_is_release_branch!
+
+  confirm_or_abort!("Finalizing hotfix: #{release_version_current}", skip_confirm: skip_confirm)
+
+  trigger_release_build(branch_to_build: release_branch_name)
 end
 
 #####################################################################################
@@ -295,22 +351,26 @@ end
 # cleans all the temp ones
 # -----------------------------------------------------------------------------------
 # Usage:
-# bundle exec fastlane finalize_release [skip_confirm:<skip confirm>] [version:<version>]
+# bundle exec fastlane finalize_release [skip_confirm:<skip confirm>]
 #
 # Example:
 # bundle exec fastlane finalize_release
 # bundle exec fastlane finalize_release skip_confirm:true
 #####################################################################################
 desc 'Does the necessary build and metadata updates then triggers an App Store deployment'
-lane :finalize_release do |options|
-  UI.user_error!('To finalize a hotfix, please use the finalize_hotfix_release lane instead') if ios_current_branch_is_hotfix
+lane :finalize_release do |skip_confirm: false|
+  UI.user_error!('To finalize a hotfix, please use the finalize_hotfix_release lane instead') if release_is_hotfix?
 
-  ios_finalize_prechecks(options)
+  ensure_git_status_clean
+  ensure_git_branch_is_release_branch!
+
+  new_build_code = build_code_next
+  confirm_or_abort!("Finalizing release #{release_version_current}: #{build_code_current} → #{new_build_code}", skip_confirm: skip_confirm)
 
   download_strings_files_from_glotpress
-  ios_bump_version_beta
+  bump_version(version_long: new_build_code)
 
-  trigger_release_build(branch_to_build: "release/#{ios_get_app_version(public_version_xcconfig_file: VERSION_FILE_PATH)}")
+  trigger_release_build(branch_to_build: release_branch_name)
 end
 
 # This lane builds the app using a Developer ID certificate for distributing internally.
@@ -438,10 +498,14 @@ lane :trigger_release_build do
 end
 
 desc 'Updates the main `Localizable.strings` file — that will be imported by GlotPress'
-lane :generate_strings_file_for_glotpress do
+lane :generate_strings_file_for_glotpress do |derived_data_path: DERIVED_DATA_PATH|
+  # Simperium's sign-in UI and validator look their strings up in the app's `Localizable.strings`, so extract them from its package checkout.
+  resolve_packages(derived_data_path: derived_data_path)
+  simperium_checkout = File.join(derived_data_path, 'SourcePackages', 'checkouts', 'simperium-ios')
+
   en_lproj_path = File.join(PROJECT_FOLDER, 'Simplenote', 'en.lproj')
   ios_generate_strings_file_from_code(
-    paths: ['Simplenote', 'Pods/Simperium-OSX/*/SPAuthentication*'],
+    paths: ['Simplenote', File.join(simperium_checkout, '{Simperium,Simperium-OSX}', 'SPAuthentication*')],
     output_dir: en_lproj_path,
     quiet: true
   )
@@ -455,6 +519,17 @@ lane :generate_strings_file_for_glotpress do
     path: en_lproj_path,
     message: 'Freeze strings for localization',
     allow_nothing_to_commit: true
+  )
+end
+
+lane :resolve_packages do |derived_data_path: DERIVED_DATA_PATH|
+  sh(
+    'xcodebuild',
+    '-resolvePackageDependencies',
+    '-onlyUsePackageVersionsFromResolvedFile',
+    '-project', File.join(PROJECT_FOLDER, PROJECT),
+    '-scheme', INTERNAL_SCHEME,
+    '-derivedDataPath', derived_data_path
   )
 end
 
@@ -485,6 +560,11 @@ lane :download_strings_files_from_glotpress do
     project_url: 'https://translate.wordpress.com/projects/simplenote/macos/',
     locales: locale_codes,
     download_dir: File.join(PROJECT_FOLDER, 'Simplenote')
+  )
+  git_commit(
+    path: File.join(PROJECT_FOLDER, 'Simplenote', '*.lproj', 'Localizable.strings'),
+    message: 'Update app translations – `Localizable.strings`',
+    allow_nothing_to_commit: true
   )
 end
 
@@ -560,9 +640,65 @@ lane :download_localized_metadata_from_glotpress do
   )
 end
 
-# FIXME: Defined this way to ease transition to Versioning module while copying code ported from repos already using it
+# Returns the release version of the app in the format `1.2` or `1.2.3` if it is a hotfix
 def release_version_current
-  Fastlane::Wpmreleasetoolkit::Versioning::IOSVersionFile.new(xcconfig_path: VERSION_FILE_PATH).read_release_version
+  VERSION_FORMATTER.release_version(VERSION_FORMATTER.parse(PUBLIC_VERSION_FILE.read_release_version))
+end
+
+# Returns the next release version of the app in the format `1.2`
+def release_version_next
+  current_version = VERSION_FORMATTER.parse(PUBLIC_VERSION_FILE.read_release_version)
+  VERSION_FORMATTER.release_version(VERSION_CALCULATOR.next_release_version(version: current_version))
+end
+
+# Returns the current four-part `VERSION_LONG`, e.g. `1.2.0.3`
+def build_code_current
+  BUILD_CODE_FORMATTER.build_code(version: VERSION_FORMATTER.parse(PUBLIC_VERSION_FILE.read_build_code(attribute_name: 'VERSION_LONG')))
+end
+
+# Returns the four-part `VERSION_LONG` for the first build of a release version, e.g. `1.2.0.0` for `1.2`
+def build_code_code_freeze(release_version:)
+  BUILD_CODE_FORMATTER.build_code(version: VERSION_FORMATTER.parse(release_version))
+end
+
+# Returns `VERSION_LONG` with its last component incremented, e.g. `1.2.0.4` for `1.2.0.3`
+def build_code_next
+  current = VERSION_FORMATTER.parse(PUBLIC_VERSION_FILE.read_build_code(attribute_name: 'VERSION_LONG'))
+  BUILD_CODE_FORMATTER.build_code(version: VERSION_CALCULATOR.next_build_number(version: current))
+end
+
+# `BUILD_NUMBER` is the `CFBundleVersion`, which the App Store requires to grow with every upload, so every bump increments it.
+def build_number_next
+  PUBLIC_VERSION_FILE.read_build_code(attribute_name: 'BUILD_NUMBER').to_i + 1
+end
+
+def bump_version(version_long:, version_short: nil, build_number: build_number_next)
+  PUBLIC_VERSION_FILE.write(version_short: version_short, version_long: version_long, build_number: build_number)
+  git_commit(path: [VERSION_FILE_PATH], message: 'Bump version number', allow_nothing_to_commit: false)
+  UI.success("Version is now #{release_version_current} (#{build_code_current}), build number #{build_number}.")
+end
+
+def release_is_hotfix?
+  VERSION_CALCULATOR.release_is_hotfix?(version: VERSION_FORMATTER.parse(PUBLIC_VERSION_FILE.read_release_version))
+end
+
+def release_branch_name(release_version: release_version_current)
+  "#{RELEASE_BRANCH_ROOT}#{release_version}"
+end
+
+def ensure_git_branch_is_release_branch!
+  ensure_git_branch(branch: "^#{RELEASE_BRANCH_ROOT}")
+end
+
+def ensure_branch_does_not_exist!(branch_name)
+  return unless Fastlane::Helper::GitHelper.branch_exists_on_remote?(branch_name: branch_name)
+
+  UI.user_error!("The branch `#{branch_name}` already exists on the remote. Delete it or merge its pull request, then run the release task again.")
+end
+
+def confirm_or_abort!(message, skip_confirm:)
+  UI.important(message)
+  UI.user_error!('Aborted by user request') unless skip_confirm || UI.confirm('Do you want to continue?')
 end
 
 # Ensure that none of the `.txt` files in `en-US` would accidentally override our originals in `default`
