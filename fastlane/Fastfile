@@ -14,6 +14,7 @@ PROJECT = 'Simplenote.xcodeproj'
 INTERNAL_SCHEME = 'Simplenote'
 APP_STORE_SCHEME = 'Simplenote'
 BUILD_FOLDER = File.join(PROJECT_FOLDER, 'build')
+DERIVED_DATA_PATH = File.join(PROJECT_FOLDER, 'DerivedData')
 APP_NAME = APP_STORE_SCHEME
 APP_STORE_BUNDLE_IDENTIFIER = 'com.automattic.SimplenoteMac'
 APP_STORE_BUNDLE_IDENTIFIER_INTENTS = "#{APP_STORE_BUNDLE_IDENTIFIER}.IntentsExtension".freeze
@@ -483,10 +484,14 @@ lane :trigger_release_build do
 end
 
 desc 'Updates the main `Localizable.strings` file — that will be imported by GlotPress'
-lane :generate_strings_file_for_glotpress do
+lane :generate_strings_file_for_glotpress do |derived_data_path: DERIVED_DATA_PATH|
+  # Simperium's sign-in UI and validator look their strings up in the app's `Localizable.strings`, so extract them from its package checkout.
+  resolve_packages(derived_data_path: derived_data_path)
+  simperium_checkout = File.join(derived_data_path, 'SourcePackages', 'checkouts', 'simperium-ios')
+
   en_lproj_path = File.join(PROJECT_FOLDER, 'Simplenote', 'en.lproj')
   ios_generate_strings_file_from_code(
-    paths: ['Simplenote', 'Pods/Simperium-OSX/*/SPAuthentication*'],
+    paths: ['Simplenote', File.join(simperium_checkout, '{Simperium,Simperium-OSX}', 'SPAuthentication*')],
     output_dir: en_lproj_path,
     quiet: true
   )
@@ -500,6 +505,17 @@ lane :generate_strings_file_for_glotpress do
     path: en_lproj_path,
     message: 'Freeze strings for localization',
     allow_nothing_to_commit: true
+  )
+end
+
+lane :resolve_packages do |derived_data_path: DERIVED_DATA_PATH|
+  sh(
+    'xcodebuild',
+    '-resolvePackageDependencies',
+    '-onlyUsePackageVersionsFromResolvedFile',
+    '-project', File.join(PROJECT_FOLDER, PROJECT),
+    '-scheme', INTERNAL_SCHEME,
+    '-derivedDataPath', derived_data_path
   )
 end
 
