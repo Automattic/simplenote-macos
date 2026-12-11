@@ -401,18 +401,21 @@ lane :build_and_upload_app_store do |options|
   configure_code_signing_app_store
 
   archive_path = File.join(BUILD_FOLDER, 'Simplenote-Mac.xcarchive')
-  build_simplenote(
+  pkg_path = build_simplenote(
     codesign: true,
     archive_path: archive_path
   )
+
+  archive_zip_path = "#{archive_path}.zip"
+  FileUtils.rm_f(archive_zip_path) # zip updates existing archives, including entries removed from the current build.
+  zip(path: archive_path, output_path: archive_zip_path)
+  scan_dir = File.join(PROJECT_FOLDER, 'Scripts/secret-scan')
+  sh(File.join(scan_dir, 'scan-mac-package.sh'), File.join(scan_dir, 'baseline.yml'), archive_zip_path, pkg_path)
 
   upload_dsym_to_sentry(archive_path: archive_path)
 
   # Do not create the GitHub release unless explicitly requested
   if options[:create_github_release]
-    archive_zip_path = "#{archive_path}.zip"
-    zip(path: archive_path, output_path: archive_zip_path)
-
     create_github_release(
       repository: GITHUB_REPO,
       version: release_version_current,
@@ -422,7 +425,7 @@ lane :build_and_upload_app_store do |options|
     )
   end
 
-  upload_to_testflight(api_key: app_store_connect_api_key)
+  upload_to_testflight(api_key: app_store_connect_api_key, pkg: pkg_path)
 end
 
 lane :trigger_release_build do
