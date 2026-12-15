@@ -409,8 +409,7 @@ lane :build_and_upload_app_store do |options|
   archive_zip_path = "#{archive_path}.zip"
   FileUtils.rm_f(archive_zip_path) # zip updates existing archives, including entries removed from the current build.
   zip(path: archive_path, output_path: archive_zip_path)
-  scan_dir = File.join(PROJECT_FOLDER, 'Scripts/secret-scan')
-  sh(File.join(scan_dir, 'scan-mac-package.sh'), File.join(scan_dir, 'baseline.yml'), archive_zip_path, pkg_path)
+  sh('scan_shipped_secrets', '--baseline', File.join(PROJECT_FOLDER, 'Scripts/secret-scan/baseline.yml'), archive_zip_path, pkg_path)
 
   upload_dsym_to_sentry(archive_path: archive_path)
 
