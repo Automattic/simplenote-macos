@@ -9,10 +9,6 @@ import Foundation
 @objcMembers
 class SPCredentials: NSObject {
 
-    /// BitHockey
-    ///
-    static let bitHockeyIdentifier = ""
-
     /// Sentry DSN
     ///
     static let sentryDSN = "https://00000000000000000000000000000000@sentry.io/00000000"
@@ -26,8 +22,6 @@ class SPCredentials: NSObject {
     /// Simperium: Reserved Object Keys
     ///
     static let simperiumEmailVerificationObjectKey = "not-required"
-    static let simperiumPreferencesObjectKey = "not-required"
-    static let simperiumSettingsObjectKey = "not-required"
 
     /// Simperium: Password Callback URLS
     ///
