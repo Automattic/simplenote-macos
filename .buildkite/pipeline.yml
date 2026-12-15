@@ -4,6 +4,15 @@ env:
   IMAGE_ID: $IMAGE_ID
 
 steps:
+  # DO NOT MERGE: validation-only step for the shipped-secrets scan.
+  - label: ":lock: Validate shipped-secrets scan on an App Store build"
+    command: .buildkite/commands/validate-shipped-secrets-scan.sh
+    plugins: [$CI_TOOLKIT_PLUGIN]
+    artifact_paths:
+      - "validation/*.log"
+    agents:
+      queue: mac
+
   - label: "🔬 Build and Test"
     command: .buildkite/commands/build-and-test.sh
     plugins: [$CI_TOOLKIT_PLUGIN]

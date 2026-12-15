@@ -428,6 +428,24 @@ lane :build_and_upload_app_store do |options|
   upload_to_testflight(api_key: app_store_connect_api_key, pkg: pkg_path)
 end
 
+# DO NOT MERGE: build_and_upload_app_store up to the signed package, without the scan or any upload.
+lane :validate_shipped_secrets_scan_build do
+  setup_ci
+
+  configure_code_signing_app_store
+
+  archive_path = File.join(BUILD_FOLDER, 'Simplenote-Mac.xcarchive')
+  pkg_path = build_simplenote(
+    codesign: true,
+    archive_path: archive_path
+  )
+
+  archive_zip_path = "#{archive_path}.zip"
+  FileUtils.rm_f(archive_zip_path)
+  zip(path: archive_path, output_path: archive_zip_path)
+  File.write(File.join(BUILD_FOLDER, 'validation-paths'), "#{archive_zip_path}\n#{pkg_path}\n")
+end
+
 lane :trigger_release_build do
   UI.important('Will not trigger release build because Simplenote macOS was never configured to build in CI.')
   # For future reference:
