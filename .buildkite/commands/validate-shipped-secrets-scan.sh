@@ -20,7 +20,7 @@ for artifact in "$archive" "$pkg"; do
 done
 
 run_scan() {
-  Scripts/secret-scan/scan-mac-package.sh "$1" "$archive" "$pkg"
+  scan_shipped_secrets --baseline "$1" "$archive" "$pkg"
 }
 
 source "$(dirname "${BASH_SOURCE[0]}")/assert-shipped-secrets-scan.sh"

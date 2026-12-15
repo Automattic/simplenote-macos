@@ -35,7 +35,7 @@ scan_with Scripts/secret-scan/baseline.yml validation/scan-baseline.log || statu
 [[ $status -eq 0 ]] || fail "expected exit 0 with the real baseline, got $status"
 grep -q ' 0 not in the baseline\.' validation/scan-baseline.log || fail 'summary line missing from the scan output'
 grep -q '→ "[^"]*Products/' validation/scan-baseline.log || fail 'the archive was not scanned'
-grep -q '→ "[^"]*Payload' validation/scan-baseline.log || fail 'the exported package was not scanned'
+grep -q '→ Expanded installer' validation/scan-baseline.log || fail 'the installer was not scanned'
 
 for digest in $(sed -n -E 's/^ *digest: *"?([0-9a-f]{16})"?/\1/p' Scripts/secret-scan/baseline.yml); do
   grep -q "approved .* $digest " validation/scan-baseline.log || fail "baseline digest $digest matched nothing in the build: stale approval"
