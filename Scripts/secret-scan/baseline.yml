@@ -1,2 +1,14 @@
 # Each approval needs a reviewed detector, digest and reason for shipping the value.
-[]
+#
+# See https://simplenotep2.wordpress.com/2026/12/14/please-review-secrets-that-ship-in-the-simplenote-macos-binary/
+
+- detector: BareHexKey
+  digest: 09956e2080c23e73
+  reason: >-
+    Simperium API key.
+    It identifies the app to Simperium and authorizes nothing without a user's token, and Simperium can revoke it.
+- detector: URLWithCredentials
+  digest: bc66dff294d01754
+  reason: >-
+    Sentry DSN.
+    Public by design, it can only submit events.
